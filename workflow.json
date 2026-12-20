@@ -1,0 +1,533 @@
+{
+  "name": "Rate Con Parser: Gmail → Claude → Sheets → Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "pdf",
+        "binaryPropertyName": "attachment_0",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        16
+      ],
+      "id": "dbeb1982-7c93-46fd-a696-8bf3664942b4",
+      "name": "Extract from File"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-haiku-5-5",
+          "mode": "list",
+          "cachedResultName": "Claude Haiku 5.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        432,
+        192
+      ],
+      "id": "3efaf438-b511-48d7-b11c-2c45e29c626d",
+      "name": "Claude Haiku",
+      "credentials": {
+        "anthropicApi": {
+          "id": "FAz2Lxn8cp1mKGVL",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Clean up the AI answer and turn it into fields\nconst raw = $json.text || '';\nconst cleaned = raw.replace(/^```(?:json)?\\s*/i, '').replace(/```\\s*$/, '').trim();\n\nlet data;\ntry {\n  data = JSON.parse(cleaned);\n} catch (e) {\n  return { json: { parse_error: true, raw_text: raw, warnings: ['AI returned invalid JSON'] } };\n}\n\n// Make sure every field exists\nconst fields = ['broker_name', 'load_number', 'is_revised', 'equipment', 'temperature',\n  'commodity', 'weight_lbs', 'total_rate_usd', 'rate_breakdown', 'stops', 'warnings'];\nfor (const f of fields) {\n  if (!(f in data)) data[f] = null;\n}\nif (!Array.isArray(data.stops)) data.stops = [];\nif (!Array.isArray(data.warnings)) data.warnings = [];\n\n// Numbers must be numbers: \"$2,450.00\" -> 2450\nfor (const f of ['weight_lbs', 'total_rate_usd']) {\n  if (typeof data[f] === 'string') {\n    const n = Number(data[f].replace(/[^0-9.]/g, ''));\n    data[f] = Number.isFinite(n) && n > 0 ? n : null;\n  }\n}\n\n// Our own checks on top of the AI\nif (data.total_rate_usd === null) data.warnings.push('Total rate missing');\nif (!data.stops.some(s => s.type === 'pickup')) data.warnings.push('No pickup stop found');\nif (!data.stops.some(s => s.type === 'delivery')) data.warnings.push('No delivery stop found');\n\n// Readable stops for the sheet and Telegram\nconst fmt = s => `${s.facility ?? '?'}, ${s.address ?? '?'} | ${s.date ?? 'no date'} ${s.time ?? ''}`.trim();\ndata.pickups = data.stops.filter(s => s.type === 'pickup').map(fmt).join('\\n');\ndata.deliveries = data.stops.filter(s => s.type === 'delivery').map(fmt).join('\\n');\ndata.needs_review = data.warnings.length > 0 || data.is_revised === true;\n\n// Telegram message (HTML-safe)\nconst esc = t => String(t ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst money = n => n == null ? '—' : '$' + n.toLocaleString('en-US');\n\nlet msg = data.needs_review ? '⚠️ <b>Rate con needs review</b>' : '✅ <b>Rate con logged</b>';\nmsg += `\\n\\n<b>${esc(data.broker_name)}</b> · Load ${esc(data.load_number)}`;\nif (data.is_revised) msg += ' · <b>REVISED</b>';\nconst stopLines = (type, icon, label) => data.stops\n  .filter(s => s.type === type)\n  .map(s => `${icon} ${label}: ${esc(fmt(s))}`)\n  .join('\\n');\nmsg += '\\n' + stopLines('pickup', '📍', 'PU');\nmsg += '\\n' + stopLines('delivery', '🏁', 'DEL');\nmsg += `\\n🚚 ${esc(data.equipment)}${data.temperature ? ', ' + esc(data.temperature) : ''} · ${data.weight_lbs ? data.weight_lbs.toLocaleString('en-US') + ' lbs' : 'weight ?'}`;\nmsg += `\\n💵 ${money(data.total_rate_usd)}`;\nif (data.warnings.length) {\n  msg += '\\n\\n<b>Check:</b>\\n' + data.warnings.map(w => '• ' + esc(w)).join('\\n');\n}\ndata.telegram_text = msg;\n\ndata.parse_error = false;\nreturn { json: data };\n\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        16
+      ],
+      "id": "2c147d78-2cff-4f64-acc0-c01b650f6345",
+      "name": "Validate Rate Con Data"
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "1Bw4YPH0lnUdDuAVdUCD4q8cGGAUinQR4oTefWVFbEuE",
+          "mode": "list",
+          "cachedResultName": "Rate Con Log",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1Bw4YPH0lnUdDuAVdUCD4q8cGGAUinQR4oTefWVFbEuE/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Аркуш1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1Bw4YPH0lnUdDuAVdUCD4q8cGGAUinQR4oTefWVFbEuE/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Received": "={{ $now.toFormat('yyyy-MM-dd HH:mm') }}",
+            "Broker": "={{ $json.broker_name }}",
+            "Load #": "={{ $json.load_number }}",
+            "Revised": "={{ $json.is_revised ? 'Yes' : 'No' }}",
+            "Pickups": "={{ $json.pickups }}",
+            "Deliveries": "={{ $json.deliveries }}",
+            "Equipment": "={{ $json.equipment }}{{ $json.temperature ? ', ' + $json.temperature : '' }}",
+            "Weight (lbs)": "={{ $json.weight_lbs }}",
+            "Rate (USD)": "={{ $json.total_rate_usd }}",
+            "Rate Breakdown": "={{ $json.rate_breakdown }}",
+            "Warnings": "={{ $json.warnings.join('\\n') }}",
+            "Status": "={{ $json.parse_error ? '❌ Parse error' : ($json.needs_review ? '⚠️ Needs review' : '✅ OK') }}"
+          },
+          "matchingColumns": [
+            "Load #"
+          ],
+          "schema": [
+            {
+              "id": "Received",
+              "displayName": "Received",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Broker",
+              "displayName": "Broker",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Load #",
+              "displayName": "Load #",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Revised",
+              "displayName": "Revised",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Pickups",
+              "displayName": "Pickups",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Deliveries",
+              "displayName": "Deliveries",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Equipment",
+              "displayName": "Equipment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Weight (lbs)",
+              "displayName": "Weight (lbs)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Rate (USD)",
+              "displayName": "Rate (USD)",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Rate Breakdown",
+              "displayName": "Rate Breakdown",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Warnings",
+              "displayName": "Warnings",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1264,
+        96
+      ],
+      "id": "df5d63f5-284b-4d78-acdf-b22a64319b0a",
+      "name": "Log Rate Con to Google Sheets",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "rkS7w9QuHWiB7NpN",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "YOUR_CHAT_ID",
+        "text": "={{ $('Validate Rate Con Data').item.json.telegram_text || '❌ Could not read a rate confirmation. Please check the email.' }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1440,
+        96
+      ],
+      "id": "9ed3aefd-a9a6-43e7-bec3-47c21a88308f",
+      "name": "Notify Dispatcher on Telegram",
+      "webhookId": "46d4177c-d5e4-449d-a90a-652a25cd4bd4",
+      "credentials": {
+        "telegramApi": {
+          "id": "wfEHgcXksIGTUxEd",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -176,
+        16
+      ],
+      "id": "a7870e58-0f65-4668-b37b-3d90e1f9f0ed",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $('Get New Rate Con Emails').item.json.id }}",
+        "labelIds": []
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1616,
+        0
+      ],
+      "id": "f43787a7-f341-4d95-89bd-3f56c95409fa",
+      "name": "Mark Email as Processed",
+      "webhookId": "df240c8f-c8f2-4256-9cc7-79910a56d6b8",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "hRDd30b6kA8SsBoK",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "simple": false,
+        "filters": {
+          "q": "subject:\"rate confirmation\" has:attachment -label:rate-con-processed"
+        },
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        16,
+        16
+      ],
+      "id": "07ac6a30-11bf-44ee-a46e-90c146e7268e",
+      "name": "Get New Rate Con Emails",
+      "webhookId": "46755426-664b-478e-acd7-d11329d9b910",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "hRDd30b6kA8SsBoK",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mark repeats of the same load instead of removing them\nconst seen = new Set();\nreturn $input.all().map((item, i) => {\n  const key = item.json.load_number;\n  const isDup = key ? seen.has(key) : false;\n  if (key) seen.add(key);\n  return { json: { ...item.json, is_duplicate: isDup }, pairedItem: i };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        928,
+        16
+      ],
+      "id": "69d77c41-1a55-41bf-abc5-ea31de62e6fe",
+      "name": "Flag Duplicate Loads"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "6c69aa72-9371-44d0-bd1e-9e1dadc22896",
+              "leftValue": "={{ $json.is_duplicate }}",
+              "rightValue": "=",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1088,
+        16
+      ],
+      "id": "ffd00d0f-5dd6-4683-a4c0-b6f212837efe",
+      "name": "Is Duplicate?"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You extract data from trucking rate confirmations for a dispatcher.\n\nToday's date: {{ $now.toFormat('yyyy-MM-dd') }}\n\nRate confirmation text:\n{{ $json.text }}\n\nRules:\n- Never invent values. If something is missing or unclear, use null and add a warning.\n- Dates as YYYY-MM-DD. Time as written, with the time zone if given (e.g. \"08:00 CST\", \"FCFS 06:00-14:00\").\n- total_rate_usd = the total carrier pay including all charges (fuel, extra stops, layover), as a number.\n- rate_breakdown = a short text like \"Line haul $2,900 + FSC $385 + extra stop $75\".\n- If the document is a revision, set is_revised to true and use the latest values (new dates, new rate).\n- List stops in order. Each pickup and delivery is a separate stop.\n- Add a warning ONLY for problems the dispatcher must act on: missing or TBD appointment, missing weight, missing PO/BOL/reference, revised document, approximate values, special requirements (temperature, tarps, lumper). Do NOT add warnings for standard terms like detention, invoicing, payment terms or carrier agreements.\n- Use null (not \"N/A\", not \"\") for missing values.\n- If a stop has a specific date and time (an appointment or a time window), do NOT add an appointment warning for it. Only warn when the appointment is missing, TBD or unclear.\n\nReturn only a JSON object, no code fences, no text before or after it, exactly in this structure:\n{\n  \"broker_name\": \"string or null\",\n  \"load_number\": \"string or null\",\n  \"is_revised\": false,\n  \"equipment\": \"string or null\",\n  \"temperature\": \"string or null\",\n  \"commodity\": \"string or null\",\n  \"weight_lbs\": 42000,\n  \"total_rate_usd\": 2450,\n  \"rate_breakdown\": \"string or null\",\n  \"stops\": [\n    {\"type\": \"pickup\", \"facility\": \"string or null\", \"address\": \"string or null\", \"date\": \"YYYY-MM-DD or null\", \"time\": \"string or null\", \"reference\": \"string or null\"}\n  ],\n  \"warnings\": [\"string\"]\n}",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        432,
+        16
+      ],
+      "id": "d4013f6c-3796-4c13-af26-63f45e99477e",
+      "name": "Extract Rate Con Data"
+    },
+    {
+      "parameters": {
+        "content": "## Rate Con Parser\nEvery minute: new rate confirmation emails → PDF text → Claude extracts load data → code validates it → duplicates are skipped → unique loads are logged to Google Sheets and sent to the dispatcher on Telegram. Every email gets a \"processed\" label, so nothing runs twice.",
+        "width": 528,
+        "color": 6
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -192,
+        -192
+      ],
+      "id": "eca962c5-45f8-492e-9aaf-795dc182140d",
+      "name": "Sticky Note"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Extract Rate Con Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Haiku": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Extract Rate Con Data",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Rate Con Data": {
+      "main": [
+        [
+          {
+            "node": "Flag Duplicate Loads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Rate Con to Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Notify Dispatcher on Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get New Rate Con Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Dispatcher on Telegram": {
+      "main": [
+        [
+          {
+            "node": "Mark Email as Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get New Rate Con Emails": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag Duplicate Loads": {
+      "main": [
+        [
+          {
+            "node": "Is Duplicate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Duplicate?": {
+      "main": [
+        [
+          {
+            "node": "Mark Email as Processed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Rate Con to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Rate Con Data": {
+      "main": [
+        [
+          {
+            "node": "Validate Rate Con Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "f4ccaadb-2fbd-45eb-bf01-94f893963b11",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "36e1b982c926cb8106e06ffbb0a0ce036b23f9f15b3df5dd775252c9a1f59ae1"
+  },
+  "nodeGroups": [],
+  "id": "IFQrILikKuYR0Rdt",
+  "tags": []
+}
